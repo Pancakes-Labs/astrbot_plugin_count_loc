@@ -1,6 +1,7 @@
 import argparse
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 
 class CommandParser:
@@ -26,9 +27,12 @@ class CommandParser:
         # 1. 过滤协议前缀与提取主体
         # 如果包含协议前缀，我们截取域名（如 github.com、gitlab.com）后的全部剩余多段路径，兼容 GitLab 的多层级嵌套子组喵！
         if "://" in repo_path:
-            path_parts = repo_path.split("://")[-1].split("/")
-            if len(path_parts) >= 3:
-                repo_path = "/".join(path_parts[1:])
+            try:
+                url = urlsplit(repo_path)
+            except ValueError:
+                return repo_path
+            if url.netloc:
+                repo_path = url.path.strip("/")
 
         # 2. 移除 .git 结尾
         if repo_path.endswith(".git"):
@@ -85,27 +89,36 @@ class CommandParser:
         words = clean_text.split()
 
         repo_path = None
-        remaining_args = []
 
-        # 仅通过一次遍历，完成已知/未知参数的分类清洗
-        for word in words:
-            if (
-                not repo_path
-                and not word.startswith("-")
-                and self.repo_pattern.match(self.clean_repo_path(word))
-            ):
-                repo_path = word
-            else:
-                remaining_args.append(word)
+        # 选项值不是仓库候选项，即使其中含有斜杠。
+        candidates = []
+        skip_value = False
+        for index, word in enumerate(words):
+            if skip_value:
+                skip_value = False
+                if not word.startswith("-"):
+                    continue
+            if word in ("-b", "--branch", "-i", "--ignore"):
+                skip_value = True
+            elif not word.startswith("-"):
+                candidates.append((index, word))
+
+        repo_index = None
+        for index, word in candidates:
+            if self.repo_pattern.match(self.clean_repo_path(word)):
+                repo_index, repo_path = index, word
+                break
 
         # 如果没有找到完美的多段路径，则回退兼容带斜杠的单词
         if not repo_path:
-            for word in words:
-                if not word.startswith("-") and "/" in word:
-                    repo_path = word
+            for index, word in candidates:
+                if "/" in word:
+                    repo_index, repo_path = index, word
                     break
-            if repo_path:
-                remaining_args = [w for w in words if w != repo_path]
+
+        remaining_args = [
+            word for index, word in enumerate(words) if index != repo_index
+        ]
 
         # 职责划分单一化，在解析到 repo_path 时，对其调用统一的静态清洗函数喵
         if repo_path:

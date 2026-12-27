@@ -92,7 +92,7 @@ class CommandParser:
             if (
                 not repo_path
                 and not word.startswith("-")
-                and self.repo_pattern.match(word)
+                and self.repo_pattern.match(self.clean_repo_path(word))
             ):
                 repo_path = word
             else:
